@@ -90,14 +90,39 @@ jobs:
         id: build
         if: ${{ steps.cache_check.outputs.cached != 'true' }}
         run: |
+          set -euo pipefail
+          drv_path="${{ steps.cache_check.outputs.drv_path }}"
           start_ts=$(date +%s)
-          out=$(nix build --no-link --print-out-paths ".#packages.x86_64-linux.${TARGET}")
+          if ! out=$(nix build --no-link --print-out-paths ".#packages.x86_64-linux.${TARGET}"); then
+            echo "::group::Kernel build failure diagnostics"
+            echo "=== Disk usage at failure ==="
+            df -h
+            echo "=== Memory / OOM check ==="
+            free -h
+            sudo dmesg 2>/dev/null | grep -iE 'oom|killed process|out of memory' | tail -n 20 || true
+            echo "=== Extracted error lines from nix log ==="
+            nix log "$drv_path" > /tmp/kernel-build.log 2>&1 || true
+            grep -nE '(error:|fatal error:|undefined reference|No space left|Killed|internal compiler error|Error [0-9])' -B 2 -A 4 /tmp/kernel-build.log | tail -n 200 || true
+            echo "=== Last 80 lines of nix log ==="
+            tail -n 80 /tmp/kernel-build.log || true
+            echo "::endgroup::"
+            exit 1
+          fi
           end_ts=$(date +%s)
           duration=$((end_ts - start_ts))
           size=$(du -sh "$out" | awk '{print $1}')
           echo "out=$out" >> "$GITHUB_OUTPUT"
           echo "duration=$duration" >> "$GITHUB_OUTPUT"
           echo "size=$size" >> "$GITHUB_OUTPUT"
+
+      - name: Upload kernel build log on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kernel-build-log-${{ env.TARGET }}
+          path: /tmp/kernel-build.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Verify built kernel artifacts and BORE symbols
         if: ${{ steps.cache_check.outputs.cached != 'true' }}
