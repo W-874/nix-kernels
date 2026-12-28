@@ -43,7 +43,7 @@
    * Under EEVDF this is the request size used to compute the virtual
    * deadline; see update_deadline().
    *
-@@ -1078,11 +1079,16 @@
+@@ -1078,12 +1079,16 @@
  +unsigned int sysctl_sched_min_base_slice       = CONFIG_MIN_BASE_SLICE_NS;
  +__read_mostly uint sysctl_sched_base_slice     = nsecs_per_tick;
  +#else /* !CONFIG_SCHED_BORE */
@@ -57,7 +57,8 @@
  +#endif /* CONFIG_SCHED_BORE */
   
 - __read_mostly unsigned int sysctl_sched_migration_cost	= 500000UL;
+- 
 + #ifdef CONFIG_ZEN_INTERACTIVE
-  
  @@ -195,6 +212,13 @@ static inline void update_load_set(struct load_weight *lw, unsigned long w)
    *
+   * This idea comes from the SD scheduler of Con Kolivas:

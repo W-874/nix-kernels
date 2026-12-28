@@ -39,6 +39,62 @@ let
         cp ${upstreamBorePatch} "$out"
         chmod +w "$out"
         patch --batch --forward --fuzz=0 "$out" < ${adaptationPatch}
+
+        # Verify every unified-diff hunk header matches its actual old/new line
+        # counts so GNU patch can never silently drop trailing hunks in a file.
+        awk '
+          function check_hunk() {
+            if (!in_hunk) return
+            if (got_old != exp_old || got_new != exp_new) {
+              printf("Hunk line-count mismatch at line %d (%s): expected (%d, %d), got (%d, %d)\n",
+                     hunk_line, hunk_hdr, exp_old, exp_new, got_old, got_new) > "/dev/stderr"
+              exit 1
+            }
+            in_hunk = 0
+          }
+          /^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/ {
+            check_hunk()
+            hunks++
+            in_hunk = 1
+            hunk_line = NR
+            hunk_hdr = $0
+            split($2, a, ",")
+            split($3, b, ",")
+            exp_old = (length(a) > 1) ? a[2] + 0 : 1
+            exp_new = (length(b) > 1) ? b[2] + 0 : 1
+            got_old = 0
+            got_new = 0
+            next
+          }
+          in_hunk {
+            if ($0 ~ /^(diff --git |--- |\+\+\+ |-- )/) {
+              check_hunk()
+              next
+            }
+            c = substr($0, 1, 1)
+            if (c == "-") {
+              got_old++
+            } else if (c == "+") {
+              got_new++
+            } else if (c == " " || $0 == "") {
+              got_old++
+              got_new++
+            } else if (c == "\\") {
+              next
+            } else {
+              printf("Unexpected line %d inside hunk starting at line %d: %s\n", NR, hunk_line, $0) > "/dev/stderr"
+              exit 1
+            }
+          }
+          END {
+            check_hunk()
+            if (hunks == 0) {
+              print "No unified-diff hunks found in adapted patch" > "/dev/stderr"
+              exit 1
+            }
+            printf("Verified %d unified-diff hunks with exact line counts.\n", hunks)
+          }
+        ' "$out"
       '';
 
   basePatches =
