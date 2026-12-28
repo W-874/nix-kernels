@@ -1,0 +1,134 @@
+name: Build Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Kernel derivation to build
+        required: true
+        default: zen-bore
+        type: choice
+        options:
+          - zen-bore
+          - zen
+          - lts
+  push:
+    branches:
+      - main
+    paths:
+      - flake.nix
+      - flake.lock
+      - kernels/**
+      - patches/**
+      - .github/workflows/build.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}-${{ inputs.target || 'zen-bore' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ inputs.target || 'zen-bore' }} (x86_64-linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      TARGET: ${{ inputs.target || 'zen-bore' }}
+      CACHIX_CACHE_NAME: ${{ vars.CACHIX_CACHE_NAME }}
+    steps:
+      - name: Free disk space on GitHub-hosted runner
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            max-jobs = auto
+            cores = 0
+
+      - name: Configure optional Cachix binary cache
+        if: ${{ vars.CACHIX_CACHE_NAME != '' }}
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: ${{ vars.CACHIX_CACHE_NAME }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: ${{ github.event_name == 'pull_request' }}
+
+      - name: Check if target derivation is already cached
+        id: cache_check
+        run: |
+          out_path=$(nix eval --raw ".#packages.x86_64-linux.${TARGET}.outPath")
+          drv_path=$(nix eval --raw ".#packages.x86_64-linux.${TARGET}.drvPath")
+          echo "out_path=$out_path" >> "$GITHUB_OUTPUT"
+          echo "drv_path=$drv_path" >> "$GITHUB_OUTPUT"
+          echo "Target outPath: $out_path"
+          if [ -n "${CACHIX_CACHE_NAME:-}" ]; then
+            hash_part=$(basename "$out_path" | cut -d- -f1)
+            if curl -fsI "https://${CACHIX_CACHE_NAME}.cachix.org/${hash_part}.narinfo" >/dev/null 2>&1; then
+              echo "cached=true" >> "$GITHUB_OUTPUT"
+              echo "Derivation is already present in Cachix (${CACHIX_CACHE_NAME}); skipping redundant build."
+              exit 0
+            fi
+          fi
+          echo "cached=false" >> "$GITHUB_OUTPUT"
+
+      - name: Verify Kconfig before compiling zen-bore
+        if: ${{ env.TARGET == 'zen-bore' && steps.cache_check.outputs.cached != 'true' }}
+        run: nix build --no-link -L .#checks.x86_64-linux.zen-bore-config
+
+      - name: Build kernel derivation
+        id: build
+        if: ${{ steps.cache_check.outputs.cached != 'true' }}
+        run: |
+          start_ts=$(date +%s)
+          out=$(nix build --no-link --print-out-paths ".#packages.x86_64-linux.${TARGET}")
+          end_ts=$(date +%s)
+          duration=$((end_ts - start_ts))
+          size=$(du -sh "$out" | awk '{print $1}')
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          echo "duration=$duration" >> "$GITHUB_OUTPUT"
+          echo "size=$size" >> "$GITHUB_OUTPUT"
+
+      - name: Verify built kernel artifacts and BORE symbols
+        if: ${{ steps.cache_check.outputs.cached != 'true' }}
+        run: |
+          set -euo pipefail
+          out="${{ steps.build.outputs.out }}"
+          test -f "$out/bzImage"
+          test -f "$out/System.map"
+          if [ "$TARGET" = "zen-bore" ]; then
+            echo "Checking System.map for BORE scheduler symbols..."
+            grep -E 'sched_bore|update_burst_score_bore|sysctl_sched_min_base_slice' "$out/System.map" | head -n 10
+            cfg=$(nix eval --raw ".#packages.x86_64-linux.zen-bore.configfile.outPath")
+            grep -Fxq 'CONFIG_SCHED_BORE=y' "$cfg"
+          fi
+
+      - name: Write build summary
+        run: |
+          version=$(nix eval --raw ".#packages.x86_64-linux.${TARGET}.version")
+          moddir=$(nix eval --raw ".#packages.x86_64-linux.${TARGET}.modDirVersion")
+          {
+            echo "### Build Summary (${TARGET})"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Target | \`${TARGET}\` |"
+            echo "| Kernel Version | \`${version}\` |"
+            echo "| modDirVersion | \`${moddir}\` |"
+            echo "| Output Path | \`${{ steps.cache_check.outputs.out_path }}\` |"
+            echo "| Skipped (already cached) | \`${{ steps.cache_check.outputs.cached }}\` |"
+            if [ "${{ steps.cache_check.outputs.cached }}" != "true" ]; then
+              echo "| Build Duration | \`${{ steps.build.outputs.duration }}s\` |"
+              echo "| Output Size | \`${{ steps.build.outputs.size }}\` |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

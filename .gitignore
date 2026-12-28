@@ -1,0 +1,19 @@
+# Nix build outputs
+/result
+/result-*
+
+# Local environment & secrets
+.env
+.env.*
+.direnv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Patch / editor artifacts
+*.orig
+*.rej
+*~
+.*.swp
+.DS_Store

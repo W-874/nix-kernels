@@ -1,0 +1,54 @@
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake-check:
+    name: Evaluate flake and verify Zen+BORE Kconfig
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = false
+
+      - name: Enable Magic Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+
+      - name: Validate flake metadata and outputs
+        run: |
+          nix flake show --no-write-lock-file
+          nix flake check --no-build
+
+      - name: Check Nix formatting
+        run: nix build --no-link .#checks.x86_64-linux.formatting
+
+      - name: Run outputs sanity check
+        run: |
+          out=$(nix build --no-link --print-out-paths .#checks.x86_64-linux.outputs-sanity)
+          cat "$out"
+
+      - name: Verify BORE patch application and kernel Kconfig
+        run: nix build --no-link -L .#checks.x86_64-linux.zen-bore-config
+
+      - name: Static checks (Python, statix, deadnix)
+        run: |
+          python3 -m py_compile scripts/update.py
+          nix run --inputs-from . nixpkgs#statix -- check .
+          nix run --inputs-from . nixpkgs#deadnix -- --fail .

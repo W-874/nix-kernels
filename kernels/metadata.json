@@ -1,0 +1,17 @@
+{
+  "zen": {
+    "majorMinor": "7.3",
+    "testedVersion": "7.3.11",
+    "testedModDirVersion": "7.3.11-zen1"
+  },
+  "bore": {
+    "version": "7.0.6",
+    "channel": "stable",
+    "owner": "firelzrd",
+    "repo": "bore-scheduler",
+    "rev": "09d41733c49af7eaa1709e4cff32166b8097af29",
+    "patchPath": "patches/stable/0001-linux7.3.10-bore-7.0.6.patch",
+    "hash": "sha256-uoTod5Mb6yDRXiYfCtSMH9ak9najw7uzMF5nRL8stQM=",
+    "adaptationPatch": "patches/zen-7.3-bore-7.0.6-adapt.patch"
+  }
+}

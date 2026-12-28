@@ -1,0 +1,71 @@
+name: Update Pinned Sources
+
+on:
+  schedule:
+    # Daily at 04:00 UTC
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-pinned-sources
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Check upstream Zen / BORE updates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Check for upstream version changes
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          report=$(python3 scripts/update.py --check --json)
+          echo "$report"
+          has_update=$(echo "$report" | jq -r '.has_update')
+          zen_cur=$(echo "$report" | jq -r '.current.zen_version')
+          zen_new=$(echo "$report" | jq -r '.latest.zen_version')
+          bore_cur=$(echo "$report" | jq -r '.current.bore_version')
+          bore_new=$(echo "$report" | jq -r '.latest.bore_version')
+          echo "has_update=$has_update" >> "$GITHUB_OUTPUT"
+          echo "zen_cur=$zen_cur" >> "$GITHUB_OUTPUT"
+          echo "zen_new=$zen_new" >> "$GITHUB_OUTPUT"
+          echo "bore_cur=$bore_cur" >> "$GITHUB_OUTPUT"
+          echo "bore_new=$bore_new" >> "$GITHUB_OUTPUT"
+
+      - name: Apply updates and verify patch/Kconfig compatibility
+        if: ${{ steps.check.outputs.has_update == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/update.py --apply
+
+      - name: Create pull request
+        if: ${{ steps.check.outputs.has_update == 'true' }}
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          branch: automated/update-kernels
+          delete-branch: true
+          commit-message: "chore(kernels): update pinned Zen (${{ steps.check.outputs.zen_new }}) / BORE (${{ steps.check.outputs.bore_new }})"
+          title: "chore(kernels): update Zen ${{ steps.check.outputs.zen_new }} / BORE ${{ steps.check.outputs.bore_new }}"
+          body: |
+            Automated update of pinned upstream versions and hashes:
+
+            - **Linux Zen**: `${{ steps.check.outputs.zen_cur }}` -> `${{ steps.check.outputs.zen_new }}`
+            - **BORE Scheduler**: `${{ steps.check.outputs.bore_cur }}` -> `${{ steps.check.outputs.bore_new }}`
+
+            `scripts/update.py --apply` verified that the BORE patch still applies cleanly and `checks.x86_64-linux.zen-bore-config` passes.
+
+            > This PR is intentionally **not** auto-merged. Review CI checks and test before merging to `main`.
