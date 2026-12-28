@@ -56,7 +56,7 @@ let
       SCHED_BORE = yes;
       SCHED_ALT = no;
       MIN_BASE_SLICE_NS = freeform "2000000";
-      LOCALVERSION = freeform ''"-bore"'';
+      LOCALVERSION = freeform "-bore";
     };
   };
 in
