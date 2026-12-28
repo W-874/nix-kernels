@@ -1,0 +1,39 @@
+name: Cachix write probe
+on:
+  push:
+    branches: [ci/w874-zen-bore-2af1d54]
+    paths: [.github/workflows/probe.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CACHE: ${{ vars.CACHIX_CACHE_NAME }}
+    steps:
+      - run: test "$CACHE" = w-874
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d
+        with:
+          name: ${{ vars.CACHIX_CACHE_NAME }}
+          skipPush: true
+      - name: Create unique tiny output
+        run: |
+          printf '%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > probe
+          path=$(nix-store --add ./probe)
+          echo "$path"
+          echo "OUT=$path" >> "$GITHUB_ENV"
+      - name: Push explicitly
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: cachix push "$CACHE" "$OUT"
+      - name: Verify remote signature and content
+        run: |
+          set -euo pipefail
+          remote="https://$CACHE.cachix.org"
+          hash=$(basename "$OUT" | cut -d- -f1)
+          curl -fsS --retry 4 --retry-all-errors "$remote/$hash.narinfo" > info
+          grep -Fx "StorePath: $OUT" info
+          grep -F "Sig: $CACHE.cachix.org-1:" info
+          nix store verify --store "$remote" --sigs-needed 1 "$OUT"
