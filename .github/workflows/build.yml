@@ -12,15 +12,6 @@ on:
           - zen-bore
           - zen
           - lts
-  push:
-    branches:
-      - main
-    paths:
-      - flake.nix
-      - flake.lock
-      - kernels/**
-      - patches/**
-      - .github/workflows/build.yml
 
 permissions:
   contents: read
@@ -35,9 +26,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
+      KERNEL: /nix/store/77azkpvdz5654xi2mj1m00pm8cqajijb-linux-zen-bore-7.3.11
+      MODULES: /nix/store/ycr5hiz0sgygzwqprcwdnsahs9vaibjy-linux-zen-bore-7.3.11-modules
+      DEV: /nix/store/1ak0i3ll7chx8lcqvfj1sxhp1ygwlgsg-linux-zen-bore-7.3.11-dev
       TARGET: ${{ inputs.target || 'zen-bore' }}
       CACHIX_CACHE_NAME: ${{ vars.CACHIX_CACHE_NAME }}
     steps:
+      - name: Require the intended publication target
+        run: test "$TARGET" = zen-bore && test "$CACHIX_CACHE_NAME" = w-874
+
       - name: Free disk space on GitHub-hosted runner
         run: |
           df -h
@@ -47,6 +44,9 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 2af1d54792341ea014cfc293ffa17923bd2ddf1b
+          persist-credentials: false
 
       - name: Install Nix
         uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
@@ -56,30 +56,24 @@ jobs:
             max-jobs = auto
             cores = 0
 
-      - name: Configure optional Cachix binary cache
-        if: ${{ vars.CACHIX_CACHE_NAME != '' }}
-        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+      - name: Configure Cachix for downloads only
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d
         with:
           name: ${{ vars.CACHIX_CACHE_NAME }}
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          skipPush: ${{ github.event_name == 'pull_request' }}
+          skipPush: true
 
-      - name: Check if target derivation is already cached
+      - name: Confirm exact derivation and outputs before compiling
         id: cache_check
         run: |
-          out_path=$(nix eval --raw ".#packages.x86_64-linux.${TARGET}.outPath")
-          drv_path=$(nix eval --raw ".#packages.x86_64-linux.${TARGET}.drvPath")
-          echo "out_path=$out_path" >> "$GITHUB_OUTPUT"
-          echo "drv_path=$drv_path" >> "$GITHUB_OUTPUT"
-          echo "Target outPath: $out_path"
-          if [ -n "${CACHIX_CACHE_NAME:-}" ]; then
-            hash_part=$(basename "$out_path" | cut -d- -f1)
-            if curl -fsI "https://${CACHIX_CACHE_NAME}.cachix.org/${hash_part}.narinfo" >/dev/null 2>&1; then
-              echo "cached=true" >> "$GITHUB_OUTPUT"
-              echo "Derivation is already present in Cachix (${CACHIX_CACHE_NAME}); skipping redundant build."
-              exit 0
-            fi
-          fi
+          set -euo pipefail
+          pkg=".#packages.x86_64-linux.$TARGET"
+          drv=$(nix eval --raw "$pkg.drvPath")
+          test "$drv" = /nix/store/qgaklqlxp2cjqw78yd9cnczsh132g0gi-linux-zen-bore-7.3.11.drv
+          test "$(nix eval --raw "$pkg.outPath")" = "$KERNEL"
+          test "$(nix eval --raw "$pkg.modules.outPath")" = "$MODULES"
+          test "$(nix eval --raw "$pkg.dev.outPath")" = "$DEV"
+          echo "drv_path=$drv" >> "$GITHUB_OUTPUT"
+          echo "out_path=$KERNEL" >> "$GITHUB_OUTPUT"
           echo "cached=false" >> "$GITHUB_OUTPUT"
 
       - name: Verify Kconfig before compiling zen-bore
@@ -137,6 +131,31 @@ jobs:
             cfg=$(nix eval --raw ".#packages.x86_64-linux.zen-bore.configfile.outPath")
             grep -Fxq 'CONFIG_SCHED_BORE=y' "$cfg"
           fi
+
+      - name: Verify module files and list closure
+        run: |
+          set -euo pipefail
+          test -d "$DEV"
+          test -n "$(find "$MODULES/lib/modules" -type f -name '*.ko*' -print -quit)"
+          nix path-info -r "$KERNEL" "$MODULES"
+
+      - name: Explicitly publish outputs
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: cachix push "$CACHIX_CACHE_NAME" "$KERNEL" "$MODULES" "$DEV"
+
+      - name: Verify signed remote kernel and modules
+        run: |
+          set -euo pipefail
+          remote="https://$CACHIX_CACHE_NAME.cachix.org"
+          for path in "$KERNEL" "$MODULES" "$DEV"; do
+            hash=$(basename "$path" | cut -d- -f1)
+            curl -fsS --retry 4 --retry-all-errors "$remote/$hash.narinfo" > info
+            grep -Fx "StorePath: $path" info
+            grep -F "Sig: $CACHIX_CACHE_NAME.cachix.org-1:" info
+          done
+          nix store verify --store "$remote" --sigs-needed 1 "$KERNEL" "$MODULES"
+          nix path-info --store "$remote" -r "$KERNEL" "$MODULES"
 
       - name: Write build summary
         run: |
