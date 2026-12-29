@@ -1,17 +1,13 @@
 # Architecture
 
-This document describes the technical design of `nix-kernels`, how it reuses Nixpkgs' kernel infrastructure, and how Zen Kernel and BORE Scheduler are integrated safely.
+## Overlay and standalone builds
 
-## Kernel Derivation vs. Kernel Package Set
+[The overlay](../kernels/default.nix) extends the caller's Nixpkgs in two steps.
 
-NixOS distinguishes between two related concepts:
+1. Build `linux_zen_bore` from `prev.linux_zen`, preserving earlier overlays.
+2. Call `final.linuxPackagesFor final.linux_zen_bore` to expose `linuxPackages_zen_bore`. NixOS uses this set for the kernel and external modules. The caller controls unfree package evaluation.
 
-1. **Kernel derivation (`packages.x86_64-linux.*`)**:
-   A single derivation (`linux-zen-bore-7.3.11`) producing `bzImage`, `System.map`, modules, and `configfile`. Useful for `nix build .#zen-bore`, CI artifact checks, and caching the kernel itself.
-2. **Kernel package set (`legacyPackages.x86_64-linux.*`)**:
-   Created via `pkgs.linuxPackagesFor kernel`. Contains `.kernel` plus every out-of-tree kernel module (`nvidiaPackages`, `zfs`, `v4l2loopback`, `wireguard`, etc.) built against that exact kernel and `modDirVersion`.
-
-`boot.kernelPackages` in NixOS **must** receive a kernel package set (`legacyPackages.x86_64-linux.zen-bore`), never a bare kernel derivation.
+The flake applies the same overlay to its locked Nixpkgs for standalone builds and checks. Both `#default` and `#zen-bore` point to the kernel derivation. The sanity check compares its derivation path with the package set's kernel and checks the module directory suffix.
 
 ## Reusing Nixpkgs `linux_zen`
 

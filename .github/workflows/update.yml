@@ -40,11 +40,13 @@ jobs:
           zen_new=$(echo "$report" | jq -r '.latest.zen_version')
           bore_cur=$(echo "$report" | jq -r '.current.bore_version')
           bore_new=$(echo "$report" | jq -r '.latest.bore_version')
-          echo "has_update=$has_update" >> "$GITHUB_OUTPUT"
-          echo "zen_cur=$zen_cur" >> "$GITHUB_OUTPUT"
-          echo "zen_new=$zen_new" >> "$GITHUB_OUTPUT"
-          echo "bore_cur=$bore_cur" >> "$GITHUB_OUTPUT"
-          echo "bore_new=$bore_new" >> "$GITHUB_OUTPUT"
+          {
+            echo "has_update=$has_update"
+            echo "zen_cur=$zen_cur"
+            echo "zen_new=$zen_new"
+            echo "bore_cur=$bore_cur"
+            echo "bore_new=$bore_new"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Apply updates and verify patch/Kconfig compatibility
         if: ${{ steps.check.outputs.has_update == 'true' }}

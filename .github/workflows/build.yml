@@ -2,16 +2,6 @@ name: Build Kernel
 
 on:
   workflow_dispatch:
-    inputs:
-      target:
-        description: Kernel derivation to build
-        required: true
-        default: zen-bore
-        type: choice
-        options:
-          - zen-bore
-          - zen
-          - lts
   push:
     branches:
       - main
@@ -26,16 +16,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}-${{ inputs.target || 'zen-bore' }}
+  group: build-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build ${{ inputs.target || 'zen-bore' }} (x86_64-linux)
+    name: Build zen-bore (x86_64-linux)
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
-      TARGET: ${{ inputs.target || 'zen-bore' }}
+      TARGET: zen-bore
       CACHIX_CACHE_NAME: ${{ vars.CACHIX_CACHE_NAME }}
     steps:
       - name: Free disk space on GitHub-hosted runner
@@ -83,7 +73,7 @@ jobs:
           echo "cached=false" >> "$GITHUB_OUTPUT"
 
       - name: Verify Kconfig before compiling zen-bore
-        if: ${{ env.TARGET == 'zen-bore' && steps.cache_check.outputs.cached != 'true' }}
+        if: ${{ steps.cache_check.outputs.cached != 'true' }}
         run: nix build --no-link -L .#checks.x86_64-linux.zen-bore-config
 
       - name: Build kernel derivation
@@ -111,9 +101,11 @@ jobs:
           end_ts=$(date +%s)
           duration=$((end_ts - start_ts))
           size=$(du -sh "$out" | awk '{print $1}')
-          echo "out=$out" >> "$GITHUB_OUTPUT"
-          echo "duration=$duration" >> "$GITHUB_OUTPUT"
-          echo "size=$size" >> "$GITHUB_OUTPUT"
+          {
+            echo "out=$out"
+            echo "duration=$duration"
+            echo "size=$size"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload kernel build log on failure
         if: failure()
@@ -131,12 +123,9 @@ jobs:
           out="${{ steps.build.outputs.out }}"
           test -f "$out/bzImage"
           test -f "$out/System.map"
-          if [ "$TARGET" = "zen-bore" ]; then
-            echo "Checking System.map for BORE scheduler symbols..."
-            grep -E 'sched_bore|update_burst_score_bore|sysctl_sched_min_base_slice' "$out/System.map" | head -n 10
-            cfg=$(nix eval --raw ".#packages.x86_64-linux.zen-bore.configfile.outPath")
-            grep -Fxq 'CONFIG_SCHED_BORE=y' "$cfg"
-          fi
+          grep -m 10 -E 'sched_bore|update_burst_score_bore|sysctl_sched_min_base_slice' "$out/System.map"
+          cfg=$(nix eval --raw ".#zen-bore.configfile.outPath")
+          grep -Fxq 'CONFIG_SCHED_BORE=y' "$cfg"
 
       - name: Write build summary
         run: |

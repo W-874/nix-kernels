@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 {
-  description = "Reproducible custom Linux kernels for NixOS (Linux Zen + BORE Scheduler)";
+  description = "Nixpkgs overlay for Linux Zen with the BORE scheduler";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -12,66 +12,25 @@
       nixpkgs,
     }:
     let
-      inherit (nixpkgs) lib;
-      supportedSystems = [ "x86_64-linux" ];
-      forAllSystems = lib.genAttrs supportedSystems;
-
-      mkKernelSet =
-        pkgs:
-        import ./kernels {
-          inherit lib pkgs;
-        };
+      system = "x86_64-linux";
+      pkgs = import nixpkgs {
+        inherit system;
+        overlays = [ self.overlays.default ];
+      };
     in
     {
-      packages = forAllSystems (
-        system:
-        let
-          pkgs = nixpkgs.legacyPackages.${system};
-          ks = mkKernelSet pkgs;
-        in
-        {
-          zen-bore = ks.kernels.zen-bore;
-          zen = ks.kernels.zen;
-          lts = ks.kernels.lts;
-          default = ks.kernels.zen-bore;
-        }
-      );
+      overlays.default = import ./kernels;
 
-      legacyPackages = forAllSystems (
-        system:
-        let
-          pkgs = nixpkgs.legacyPackages.${system};
-          ks = mkKernelSet pkgs;
-        in
-        {
-          zen-bore = ks.kernelPackages.zen-bore;
-          zen = ks.kernelPackages.zen;
-          lts = ks.kernelPackages.lts;
-        }
-      );
+      packages.${system} = {
+        zen-bore = pkgs.linux_zen_bore;
+        default = self.packages.${system}.zen-bore;
+      };
 
-      overlays.default =
-        _final: prev:
-        let
-          ks = mkKernelSet prev;
-        in
-        {
-          linux_zen_bore = ks.kernels.zen-bore;
-          linuxPackages_zen_bore = ks.kernelPackages.zen-bore;
-          nix-kernels = {
-            inherit (ks) kernels kernelPackages metadata;
-          };
-        };
+      formatter.${system} = pkgs.nixfmt;
 
-      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
-
-      checks = forAllSystems (
-        system:
+      checks.${system} =
         let
-          pkgs = nixpkgs.legacyPackages.${system};
-          ks = mkKernelSet pkgs;
-          zenBore = ks.kernels.zen-bore;
-          zenBorePackages = ks.kernelPackages.zen-bore;
+          zenBore = self.packages.${system}.zen-bore;
         in
         {
           formatting =
@@ -80,7 +39,7 @@
                 nativeBuildInputs = [ pkgs.nixfmt ];
               }
               ''
-                nixfmt --check ${self}
+                find ${self} -name "*.nix" -print0 | xargs -0 nixfmt --check
                 touch "$out"
               '';
 
@@ -118,17 +77,11 @@
 
           # Lightweight evaluation check verifying package set wiring & version metadata.
           outputs-sanity =
-            assert zenBorePackages.kernel == zenBore;
-            assert lib.hasSuffix "-bore" zenBore.modDirVersion;
-            assert ks.kernels.lts.isLTS or true;
+            assert pkgs.linuxPackages_zen_bore.kernel.drvPath == zenBore.drvPath;
+            assert zenBore.modDirVersion == "${pkgs.linux_zen.modDirVersion}-bore";
             pkgs.runCommand "check-outputs-sanity" { } ''
-              cat > "$out" <<EOF
-              zen-bore: ${zenBore.pname}-${zenBore.version} (modDirVersion=${zenBore.modDirVersion}, bore=${zenBore.boreVersion})
-              zen:      ${ks.kernels.zen.pname}-${ks.kernels.zen.version} (modDirVersion=${ks.kernels.zen.modDirVersion})
-              lts:      ${ks.kernels.lts.pname}-${ks.kernels.lts.version} (modDirVersion=${ks.kernels.lts.modDirVersion})
-              EOF
+              echo "zen-bore: ${zenBore.modDirVersion} (BORE ${zenBore.boreVersion})" > "$out"
             '';
-        }
-      );
+        };
     };
 }

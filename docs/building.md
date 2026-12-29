@@ -53,7 +53,7 @@ Remove the symlink after inspection (`rm result`) so garbage collection can recl
 All workflows are designed for standard, free GitHub-hosted `ubuntu-latest` runners:
 
 - **`check.yml`** (PRs and pushes to `main`): Runs `nix flake show`, `nix flake check --no-build`, `formatting`, `outputs-sanity`, `zen-bore-config`, `py_compile`, `statix`, and `deadnix`.
-- **`build.yml`** (`workflow_dispatch` and kernel-file pushes to `main`): Frees ~25–30 GB of runner disk space, checks whether the output is already cached, compiles the selected kernel target, verifies `bzImage`, `System.map` BORE symbols, and `CONFIG_SCHED_BORE=y`, and posts a build summary.
+- **`build.yml`** (`workflow_dispatch` and kernel-file pushes to `main`): Frees ~25–30 GB of runner disk space, checks whether the output is already cached, compiles Zen + BORE, verifies `bzImage`, `System.map` BORE symbols, and `CONFIG_SCHED_BORE=y`, and posts a build summary.
 - **`update.yml`** (daily at 04:00 UTC or `workflow_dispatch`): Runs `scripts/update.py --check`, applies updates only when upstream Zen or BORE versions actually change, verifies `zen-bore-config`, and opens a reviewable PR (never auto-merged).
 
 ## Optional Cachix Setup
